@@ -356,7 +356,7 @@ Bilje, Bovec, Celje, Crnomelj, Kocevje, Kranj, Ljubljana, Maribor, Murska Sobota
 
 ### 11. Weather Warnings (Vremenska opozorila)
 
-Per-location warning module. The region is auto-detected from station coordinates across 5 ARSO warning regions. Updated every 5 minutes.
+Per-location warning module. The region is auto-detected from station coordinates across 5 ARSO warning regions. Updated every 15 minutes.
 
 **Entities per location:**
 - 1 **overview sensor** -- state summarizes the *currently valid* warnings (level >= 2), attributes include region, full warning details and the `napovedana_opozorila` attribute with upcoming warning periods (type, level, validity from/to)
@@ -387,7 +387,7 @@ Per-location warning module. The region is auto-detected from station coordinate
 | 3 | Oranzna (Orange) | Velika ogrozenost | Severe |
 | 4 | Rdeca (Red) | Zelo velika ogrozenost | Extreme |
 
-Warnings are read from ARSO's combined CAP XML file, which contains all validity periods ~5 days ahead. The sensors show the level of the period valid *right now* (time-filtered by onset/expiry), so level transitions during the day take effect within one 5-minute update cycle. Future periods with level >= 2 are exposed separately in the `napovedana_opozorila` attribute.
+Warnings are read from ARSO's combined CAP XML file, which contains all validity periods ~5 days ahead. The sensors show the level of the period valid *right now* (time-filtered by onset/expiry), so level transitions during the day take effect within one 15-minute update cycle. Future periods with level >= 2 are exposed separately in the `napovedana_opozorila` attribute.
 
 **Warning regions (5):**
 
@@ -808,7 +808,7 @@ All data is sourced from the Slovenian Environmental Agency (ARSO) and the Europ
 
 Data update intervals:
 - Weather and Webcams: every 15 minutes
-- Warnings: every 5 minutes
+- Warnings: every 15 minutes
 - Air Quality: every 45 minutes
 - Avalanche: every 60 minutes
 - All other modules: every 60 minutes
