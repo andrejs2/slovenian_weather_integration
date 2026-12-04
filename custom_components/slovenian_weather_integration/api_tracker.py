@@ -7,11 +7,14 @@ API traffic in the Home Assistant UI.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
+
+import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,6 +24,18 @@ USER_AGENT = (
     "SlovenianWeatherIntegration "
     "(+https://github.com/andrejs2/slovenian_weather_integration)"
 )
+
+# Back-off after a failed request (timeout, connection error, HTTP 429/5xx):
+# requests to that domain are skipped for BACKOFF_INITIAL, doubling on every
+# further failure up to BACKOFF_MAX, and reset after the first success.
+# This stops us hammering a server that is overloaded or has blocked us.
+BACKOFF_INITIAL = timedelta(minutes=5)
+BACKOFF_MAX = timedelta(hours=2)
+
+
+class ArsoBackoffError(aiohttp.ClientConnectionError):
+    """Request skipped because the domain is in back-off."""
+
 
 # Domains we track individually; everything else is grouped as "other"
 _KNOWN_DOMAINS = frozenset({
@@ -41,6 +56,8 @@ class ApiTracker:
         default_factory=deque
     )
     _start_time: datetime = field(default_factory=datetime.now)
+    # domain -> (skip requests until, current back-off delay)
+    _backoff: dict[str, tuple[datetime, timedelta]] = field(default_factory=dict)
 
     @staticmethod
     def _domain_from_url(url: str) -> str:
@@ -58,6 +75,44 @@ class ApiTracker:
         domain = self._domain_from_url(url)
         self._errors[domain] = self._errors.get(domain, 0) + 1
         self._error_timestamps.append((datetime.now(), domain))
+
+    def backoff_until(self, url: str) -> datetime | None:
+        """Return when back-off for the URL's domain ends, or None if not active."""
+        state = self._backoff.get(self._domain_from_url(url))
+        if state and state[0] > datetime.now():
+            return state[0]
+        return None
+
+    def register_failure(self, url: str) -> None:
+        """Start or extend back-off for the URL's domain."""
+        domain = self._domain_from_url(url)
+        now = datetime.now()
+        state = self._backoff.get(domain)
+        if state and state[0] > now:
+            # Request was already in flight when back-off started; don't escalate
+            return
+        delay = min(state[1] * 2, BACKOFF_MAX) if state else BACKOFF_INITIAL
+        self._backoff[domain] = (now + delay, delay)
+        _LOGGER.warning(
+            "Request to %s failed; pausing requests to %s for %s",
+            url, domain, delay,
+        )
+
+    def register_success(self, url: str) -> None:
+        """Clear back-off for the URL's domain."""
+        domain = self._domain_from_url(url)
+        if self._backoff.pop(domain, None):
+            _LOGGER.info("Requests to %s succeed again; back-off cleared", domain)
+
+    @property
+    def backoff_by_domain(self) -> dict[str, str]:
+        """Return active back-off end times (ISO) keyed by domain."""
+        now = datetime.now()
+        return {
+            domain: until.isoformat(timespec="seconds")
+            for domain, (until, _) in self._backoff.items()
+            if until > now
+        }
 
     def _cleanup(self) -> None:
         """Remove timestamps older than 1 hour."""
@@ -130,15 +185,46 @@ class _TrackedContextManager:
         self._tracker.record_request(self._url)
         self._entered = True
         try:
-            return await self._cm.__aenter__()
-        except Exception:
+            response = await self._cm.__aenter__()
+        except (Exception, asyncio.CancelledError):
+            # CancelledError: callers wrap requests in asyncio.timeout()
             self._tracker.record_error(self._url)
+            self._tracker.register_failure(self._url)
             raise
+        if response.status == 429 or response.status >= 500:
+            self._tracker.register_failure(self._url)
+        else:
+            self._tracker.register_success(self._url)
+        return response
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         if exc_type is not None:
             self._tracker.record_error(self._url)
+            # Network trouble while reading the body (not e.g. a parse error)
+            if issubclass(
+                exc_type, (aiohttp.ClientError, TimeoutError, asyncio.CancelledError)
+            ):
+                self._tracker.register_failure(self._url)
         return await self._cm.__aexit__(exc_type, exc_val, exc_tb)
+
+
+class _SkippedContextManager:
+    """Context manager that fails immediately while a domain is in back-off."""
+
+    __slots__ = ("_url", "_until")
+
+    def __init__(self, url: str, until: datetime) -> None:
+        self._url = url
+        self._until = until
+
+    async def __aenter__(self):
+        raise ArsoBackoffError(
+            f"Skipping {self._url}: back-off until "
+            f"{self._until.isoformat(timespec='seconds')}"
+        )
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        return False
 
 
 class TrackedClientSession:
@@ -155,7 +241,10 @@ class TrackedClientSession:
         self._tracker = tracker
 
     def get(self, url, **kwargs):
-        """Wrap session.get() with request tracking."""
+        """Wrap session.get() with request tracking and back-off."""
+        until = self._tracker.backoff_until(url)
+        if until is not None:
+            return _SkippedContextManager(url, until)
         headers = dict(kwargs.pop("headers", None) or {})
         headers.setdefault("User-Agent", USER_AGENT)
         kwargs["headers"] = headers
