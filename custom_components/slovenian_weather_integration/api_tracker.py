@@ -15,6 +15,13 @@ from urllib.parse import urlparse
 
 _LOGGER = logging.getLogger(__name__)
 
+# Identify ourselves to ARSO instead of the generic aiohttp/HomeAssistant agent,
+# so their operators can see who is calling and how to reach us.
+USER_AGENT = (
+    "SlovenianWeatherIntegration "
+    "(+https://github.com/andrejs2/slovenian_weather_integration)"
+)
+
 # Domains we track individually; everything else is grouped as "other"
 _KNOWN_DOMAINS = frozenset({
     "vreme.arso.gov.si",
@@ -149,6 +156,9 @@ class TrackedClientSession:
 
     def get(self, url, **kwargs):
         """Wrap session.get() with request tracking."""
+        headers = dict(kwargs.pop("headers", None) or {})
+        headers.setdefault("User-Agent", USER_AGENT)
+        kwargs["headers"] = headers
         return _TrackedContextManager(
             self._session.get(url, **kwargs), url, self._tracker
         )
