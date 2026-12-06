@@ -153,6 +153,23 @@
                 "data": {
                     "avalanche_regions": "Območja za plazove"
                 }
+            },
+            "update_intervals": {
+                "title": "ARSO Vreme - Intervali osveževanja",
+                "description": "Kako pogosto (v minutah) naj se vsak modul osveži.\n\n⚠️ ARSO blokira IP naslove, ki pošiljajo preveč zahtevkov. Blokado je mogoče odpraviti le po e-pošti. Zato noben modul ne more osveževati pogosteje kot na {min_minutes} minut – tudi ne prek avtomatizacij ali storitve `refresh`. Daljši intervali so dobrodošli.\n\nZa osveževanje z avtomatizacijo izklopite polling (»Enable polling for changes«) v sistemskih možnostih integracije – glejte README.",
+                "data": {
+                    "weather": "Vreme (opazovanja in napoved)",
+                    "webcams": "Spletne kamere",
+                    "warnings": "Opozorila",
+                    "air_quality": "Kakovost zraka",
+                    "text_forecast": "Besedilna napoved",
+                    "bio_weather": "Biovreme",
+                    "mountain": "Gorski svet",
+                    "ski_resorts": "Smučišča",
+                    "agrometeo": "Agrometeo",
+                    "utci": "UTCI",
+                    "avalanche": "Plazovi"
+                }
             }
         }
     }

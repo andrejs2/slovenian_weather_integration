@@ -153,6 +153,23 @@
                 "data": {
                     "avalanche_regions": "Avalanche Regions"
                 }
+            },
+            "update_intervals": {
+                "title": "ARSO Weather - Refresh intervals",
+                "description": "How often (in minutes) each module is refreshed.\n\n⚠️ ARSO blocks IP addresses that send too many requests, and unblocking is only possible by e-mail. No module can therefore refresh more often than every {min_minutes} minutes - not even via automations or the `refresh` service. Longer intervals are welcome.\n\nTo refresh from an automation, turn off \"Enable polling for changes\" in the integration's system options - see the README.",
+                "data": {
+                    "weather": "Weather (observations and forecast)",
+                    "webcams": "Webcams",
+                    "warnings": "Warnings",
+                    "air_quality": "Air quality",
+                    "text_forecast": "Text forecast",
+                    "bio_weather": "Bio-weather",
+                    "mountain": "Mountain forecast",
+                    "ski_resorts": "Ski resorts",
+                    "agrometeo": "Agrometeo",
+                    "utci": "UTCI",
+                    "avalanche": "Avalanche"
+                }
             }
         }
     }
