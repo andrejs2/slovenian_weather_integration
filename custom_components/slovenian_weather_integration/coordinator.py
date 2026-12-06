@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime
 
 from homeassistant.const import CONF_LOCATION
 from homeassistant.core import HomeAssistant
+import homeassistant.util.dt as dt_util
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -33,7 +34,22 @@ from .arso_weather.ski_client import fetch_ski_data
 from .arso_weather.snow_client import fetch_snow_data, find_nearest_snow_station
 from .arso_weather.text_forecast_client import fetch_text_forecast
 from .api_tracker import async_get_tracked_session
-from .const import ArsoConfigEntry
+from .const import (
+    MIN_REFRESH_INTERVAL,
+    MODULE_AGROMETEO,
+    MODULE_AIR_QUALITY,
+    MODULE_AVALANCHE,
+    MODULE_BIO_WEATHER,
+    MODULE_MOUNTAIN,
+    MODULE_SKI,
+    MODULE_TEXT_FORECAST,
+    MODULE_UTCI,
+    MODULE_WARNINGS,
+    MODULE_WEATHER,
+    MODULE_WEBCAMS,
+    ArsoConfigEntry,
+    get_update_interval,
+)
 
 # Config option keys (must match config_flow)
 CONF_MOUNTAIN_REGIONS = "mountain_regions"
@@ -43,43 +59,51 @@ CONF_AQ_STATIONS = "aq_stations"
 CONF_UTCI_STATIONS = "utci_stations"
 CONF_AVALANCHE_REGIONS = "avalanche_regions"
 
-# Webcam coordinator
-WEBCAM_UPDATE_INTERVAL = timedelta(minutes=15)
-
 _LOGGER = logging.getLogger(__name__)
 
-# --- Weather coordinator (existing) ---
-WEATHER_UPDATE_INTERVAL = timedelta(minutes=15)
+# Refresh intervals per module: see const.DEFAULT_UPDATE_MINUTES / get_update_interval
+
+# Request timeouts (seconds)
 WEATHER_REQUEST_TIMEOUT = 30
-
-# --- Text forecast / bio-weather coordinators ---
-FORECAST_UPDATE_INTERVAL = timedelta(minutes=60)
 FORECAST_REQUEST_TIMEOUT = 30
-
-# --- Mountain / ski coordinators ---
-MOUNTAIN_UPDATE_INTERVAL = timedelta(minutes=60)
-SKI_UPDATE_INTERVAL = timedelta(minutes=60)
 SKI_REQUEST_TIMEOUT = 60  # XML is ~2 MB
-
-# --- Agrometeo coordinator ---
-AGRO_UPDATE_INTERVAL = timedelta(minutes=60)  # daily data
-
-# --- Air quality coordinator ---
-AQ_UPDATE_INTERVAL = timedelta(minutes=45)  # hourly data
-
-# --- UTCI coordinator ---
-UTCI_UPDATE_INTERVAL = timedelta(minutes=60)  # daily CSV, hourly resolution
-
-# --- Avalanche coordinator ---
-AVALANCHE_UPDATE_INTERVAL = timedelta(minutes=60)  # daily bulletin
-
-# --- Warnings coordinator ---
-WARNINGS_UPDATE_INTERVAL = timedelta(minutes=15)  # CAP feed changes rarely; 5 min contributed to ARSO IP bans
 
 CoordinatorDataType = dict[str, list]
 
 
-class ArsoDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorDataType]):
+class RefreshGuardMixin:
+    """Enforce MIN_REFRESH_INTERVAL between two ARSO fetches of a coordinator.
+
+    Scheduled refreshes already respect it (update_interval is never shorter).
+    This also blocks on-demand refreshes that would come sooner -
+    homeassistant.update_entity, the refresh service, automations.
+    """
+
+    _last_fetch_started: datetime | None = None
+
+    async def async_request_refresh(self) -> None:
+        """Refresh on demand, unless the last fetch was too recent."""
+        last = self._last_fetch_started
+        if last is not None:
+            elapsed = dt_util.utcnow() - last
+            if elapsed < MIN_REFRESH_INTERVAL:
+                _LOGGER.info(
+                    "%s: refresh skipped, last ARSO request was %d min ago "
+                    "(minimum %d min between requests)",
+                    self.name,
+                    elapsed.total_seconds() // 60,
+                    MIN_REFRESH_INTERVAL.total_seconds() // 60,
+                )
+                return
+        await super().async_request_refresh()
+
+    async def _async_refresh(self, *args, **kwargs) -> None:
+        """Remember when every fetch (scheduled or on demand) started."""
+        self._last_fetch_started = dt_util.utcnow()
+        await super()._async_refresh(*args, **kwargs)
+
+
+class ArsoDataUpdateCoordinator(RefreshGuardMixin, DataUpdateCoordinator[CoordinatorDataType]):
     """Manage fetching ARSO weather data (observations + forecasts)."""
 
     config_entry: ArsoConfigEntry
@@ -97,7 +121,7 @@ class ArsoDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorDataType]):
             hass,
             _LOGGER,
             name=f"ARSO Vreme ({location})",
-            update_interval=WEATHER_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_WEATHER),
         )
         self.config_entry = entry
 
@@ -128,7 +152,7 @@ class ArsoDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorDataType]):
         return data
 
 
-class TextForecastCoordinator(DataUpdateCoordinator[dict]):
+class TextForecastCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO text forecast (for TTS)."""
 
     config_entry: ArsoConfigEntry
@@ -140,7 +164,7 @@ class TextForecastCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Besedilna napoved",
-            update_interval=FORECAST_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_TEXT_FORECAST),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -157,7 +181,7 @@ class TextForecastCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class BioWeatherCoordinator(DataUpdateCoordinator[dict]):
+class BioWeatherCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO bio-weather forecast (biovreme, UV, pollen)."""
 
     config_entry: ArsoConfigEntry
@@ -169,7 +193,7 @@ class BioWeatherCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Biovreme",
-            update_interval=FORECAST_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_BIO_WEATHER),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -186,7 +210,7 @@ class BioWeatherCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class MountainForecastCoordinator(DataUpdateCoordinator[dict]):
+class MountainForecastCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO mountain forecasts (text + JSON + elevation data).
 
     Data structure::
@@ -214,7 +238,7 @@ class MountainForecastCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Gorska napoved",
-            update_interval=MOUNTAIN_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_MOUNTAIN),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -262,7 +286,7 @@ class MountainForecastCoordinator(DataUpdateCoordinator[dict]):
         return data
 
 
-class SkiResortCoordinator(DataUpdateCoordinator[dict]):
+class SkiResortCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO ski resort weather data (XML)."""
 
     config_entry: ArsoConfigEntry
@@ -274,7 +298,7 @@ class SkiResortCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Smučišča",
-            update_interval=SKI_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_SKI),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -326,7 +350,7 @@ def _merge_snow_into_ski(ski_data: dict, snow_data: dict) -> None:
                 resort["snow_station_distance_km"] = dist
 
 
-class WebcamCoordinator(DataUpdateCoordinator[dict]):
+class WebcamCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Fetch webcam image URLs from the dedicated ARSO webcam JSON API.
 
     Uses per-direction JSON endpoints that always return fresh data,
@@ -345,7 +369,7 @@ class WebcamCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Spletne kamere",
-            update_interval=WEBCAM_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_WEBCAMS),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -363,7 +387,7 @@ class WebcamCoordinator(DataUpdateCoordinator[dict]):
             raise UpdateFailed(f"Error fetching webcam data: {err}") from err
 
 
-class AgrometeoCoordinator(DataUpdateCoordinator[dict]):
+class AgrometeoCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO agrometeo data (soil temp, ETP, water balance).
 
     Fetches the national observation + forecast GeoJSON endpoints and
@@ -390,7 +414,7 @@ class AgrometeoCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Agrometeo",
-            update_interval=AGRO_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_AGROMETEO),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -410,7 +434,7 @@ class AgrometeoCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class AirQualityCoordinator(DataUpdateCoordinator[dict]):
+class AirQualityCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO air quality data (PM10, PM2.5, O3, NO2, SO2, CO).
 
     Fetches from www.arso.gov.si (separate server from weather data).
@@ -444,7 +468,7 @@ class AirQualityCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Kakovost zraka",
-            update_interval=AQ_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_AIR_QUALITY),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -475,7 +499,7 @@ class AirQualityCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class UtciCoordinator(DataUpdateCoordinator[dict]):
+class UtciCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO UTCI (Universal Thermal Climate Index) data.
 
     Fetches CSV data from meteo.arso.gov.si for selected stations.
@@ -503,7 +527,7 @@ class UtciCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO UTCI",
-            update_interval=UTCI_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_UTCI),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -523,7 +547,7 @@ class UtciCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class AvalancheCoordinator(DataUpdateCoordinator[dict]):
+class AvalancheCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching EAWS/CAAMLv6 avalanche bulletin data.
 
     Fetches daily avalanche danger ratings and problems for selected
@@ -539,7 +563,7 @@ class AvalancheCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Snežni plazovi",
-            update_interval=AVALANCHE_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_AVALANCHE),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)
@@ -559,7 +583,7 @@ class AvalancheCoordinator(DataUpdateCoordinator[dict]):
             ) from err
 
 
-class WarningsCoordinator(DataUpdateCoordinator[dict]):
+class WarningsCoordinator(RefreshGuardMixin, DataUpdateCoordinator[dict]):
     """Manage fetching ARSO weather warnings (combined CAP XML).
 
     Auto-detects the warning region from the weather coordinator's
@@ -603,7 +627,7 @@ class WarningsCoordinator(DataUpdateCoordinator[dict]):
             hass,
             _LOGGER,
             name="ARSO Opozorila",
-            update_interval=WARNINGS_UPDATE_INTERVAL,
+            update_interval=get_update_interval(entry, MODULE_WARNINGS),
         )
         self.config_entry = entry
         self._session = session or async_get_tracked_session(hass)

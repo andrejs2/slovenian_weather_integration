@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
@@ -112,3 +113,40 @@ def get_enabled_modules(entry: ConfigEntry) -> dict[str, bool]:
     Existing entries without modules in options default to weather-only.
     """
     return entry.options.get("modules", DEFAULT_MODULES)
+
+
+# --- Refresh intervals ---
+# ARSO blocks client IPs that send too many requests, and unblocking is only
+# possible by e-mail. No module may fetch more often than MIN_REFRESH_INTERVAL,
+# whatever triggers the refresh (schedule, options, update_entity, service).
+MIN_REFRESH_INTERVAL = timedelta(minutes=30)
+MAX_REFRESH_MINUTES = 24 * 60
+CONF_UPDATE_INTERVALS = "update_intervals"
+
+# Default refresh interval per module, in minutes (all >= MIN_REFRESH_INTERVAL).
+# Radar has no coordinator: images are fetched on demand and cached.
+DEFAULT_UPDATE_MINUTES: dict[str, int] = {
+    MODULE_WEATHER: 30,  # ARSO publishes observations every 30 min
+    MODULE_WEBCAMS: 30,
+    MODULE_WARNINGS: 30,
+    MODULE_AIR_QUALITY: 45,
+    MODULE_TEXT_FORECAST: 60,
+    MODULE_BIO_WEATHER: 60,
+    MODULE_MOUNTAIN: 60,
+    MODULE_SKI: 60,
+    MODULE_AGROMETEO: 60,
+    MODULE_UTCI: 60,
+    MODULE_AVALANCHE: 60,
+}
+
+
+def get_update_interval(entry: ConfigEntry, module: str) -> timedelta:
+    """Return the module's refresh interval: user option or default, never below the minimum."""
+    minutes = entry.options.get(CONF_UPDATE_INTERVALS, {}).get(
+        module, DEFAULT_UPDATE_MINUTES[module]
+    )
+    try:
+        interval = timedelta(minutes=int(minutes))
+    except (TypeError, ValueError):
+        interval = timedelta(minutes=DEFAULT_UPDATE_MINUTES[module])
+    return max(interval, MIN_REFRESH_INTERVAL)
