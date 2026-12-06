@@ -172,5 +172,34 @@
                 }
             }
         }
+    },
+    "services": {
+        "refresh": {
+            "name": "Osveži podatke ARSO",
+            "description": "Osveži izbrane module (privzeto vse). Modul, ki je bil osvežen pred manj kot 30 minutami, se preskoči – ARSO blokira prepogoste zahtevke.",
+            "fields": {
+                "modules": {
+                    "name": "Moduli",
+                    "description": "Moduli za osvežitev. Prazno = vsi omogočeni moduli."
+                }
+            }
+        }
+    },
+    "selector": {
+        "modules": {
+            "options": {
+                "weather": "Vreme (opazovanja in napoved)",
+                "webcams": "Spletne kamere",
+                "warnings": "Opozorila",
+                "text_forecast": "Besedilna napoved",
+                "bio_weather": "Biovreme",
+                "mountain": "Gorski svet",
+                "ski_resorts": "Smučišča",
+                "agrometeo": "Agrometeo",
+                "air_quality": "Kakovost zraka",
+                "utci": "UTCI",
+                "avalanche": "Plazovi"
+            }
+        }
     }
 }

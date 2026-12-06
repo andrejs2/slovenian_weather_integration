@@ -172,5 +172,34 @@
                 }
             }
         }
+    },
+    "services": {
+        "refresh": {
+            "name": "Refresh ARSO data",
+            "description": "Refresh the selected modules (default: all). A module refreshed less than 30 minutes ago is skipped - ARSO blocks clients that request too often.",
+            "fields": {
+                "modules": {
+                    "name": "Modules",
+                    "description": "Modules to refresh. Empty = all enabled modules."
+                }
+            }
+        }
+    },
+    "selector": {
+        "modules": {
+            "options": {
+                "weather": "Weather (observations and forecast)",
+                "webcams": "Webcams",
+                "warnings": "Warnings",
+                "text_forecast": "Text forecast",
+                "bio_weather": "Bio-weather",
+                "mountain": "Mountain forecast",
+                "ski_resorts": "Ski resorts",
+                "agrometeo": "Agrometeo",
+                "air_quality": "Air quality",
+                "utci": "UTCI",
+                "avalanche": "Avalanche"
+            }
+        }
     }
 }

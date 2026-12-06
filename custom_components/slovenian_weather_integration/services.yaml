@@ -1,0 +1,20 @@
+refresh:
+  fields:
+    modules:
+      required: false
+      selector:
+        select:
+          multiple: true
+          translation_key: modules
+          options:
+            - weather
+            - webcams
+            - warnings
+            - text_forecast
+            - bio_weather
+            - mountain
+            - ski_resorts
+            - agrometeo
+            - air_quality
+            - utci
+            - avalanche
