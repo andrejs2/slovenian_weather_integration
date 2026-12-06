@@ -184,22 +184,5 @@
                 }
             }
         }
-    },
-    "selector": {
-        "modules": {
-            "options": {
-                "weather": "Vreme (opazovanja in napoved)",
-                "webcams": "Spletne kamere",
-                "warnings": "Opozorila",
-                "text_forecast": "Besedilna napoved",
-                "bio_weather": "Biovreme",
-                "mountain": "Gorski svet",
-                "ski_resorts": "Smučišča",
-                "agrometeo": "Agrometeo",
-                "air_quality": "Kakovost zraka",
-                "utci": "UTCI",
-                "avalanche": "Plazovi"
-            }
-        }
     }
 }
