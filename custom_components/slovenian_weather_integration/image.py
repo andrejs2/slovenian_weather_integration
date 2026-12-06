@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 
 from homeassistant.components.image import ImageEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
@@ -17,7 +16,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 import homeassistant.util.dt as dt_util
 
-from .api_tracker import TrackedClientSession
+from .api_tracker import async_get_tracked_session
 
 from .const import (
     DOMAIN,
@@ -40,10 +39,8 @@ IMAGE_CACHE_TTL = timedelta(minutes=5)
 
 
 def _tracked_session(hass: HomeAssistant, entry: ArsoConfigEntry):
-    """Return the shared session wrapped with request tracking and back-off."""
-    tracker = getattr(entry.runtime_data, "api_tracker", None)
-    session = async_get_clientsession(hass)
-    return TrackedClientSession(session, tracker) if tracker else session
+    """Return the integration-wide session with request tracking and back-off."""
+    return async_get_tracked_session(hass)
 
 
 class _ImageCache:

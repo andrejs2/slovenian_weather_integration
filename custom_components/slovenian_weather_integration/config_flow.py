@@ -12,8 +12,13 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsF
 from homeassistant.const import CONF_LOCATION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
+)
 
+from .api_tracker import async_get_tracked_session
 from .arso_weather import ArsoWeather
 from .arso_weather.agrometeo_client import AGRO_STATIONS
 from .arso_weather.air_quality_client import AQ_STATIONS
@@ -24,7 +29,11 @@ from .arso_weather.avalanche_client import AVALANCHE_REGIONS
 from .arso_weather.station_map import ALL_LOCATIONS, OBSERVATION_STATIONS
 from .arso_weather.webcam_stations import WEBCAM_STATIONS
 from .const import (
+    CONF_UPDATE_INTERVALS,
+    DEFAULT_UPDATE_MINUTES,
     DOMAIN,
+    MAX_REFRESH_MINUTES,
+    MIN_REFRESH_INTERVAL,
     GLOBAL_MODULES,
     MODULE_AGROMETEO,
     MODULE_AIR_QUALITY,
@@ -146,7 +155,7 @@ class ArsoWeatherConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 1: Location selection."""
         errors: dict[str, str] = {}
 
-        session = async_get_clientsession(self.hass)
+        session = async_get_tracked_session(self.hass)
         client = ArsoWeather(location_name="Ljubljana", session=session)
 
         locations: list[str] = []
@@ -435,6 +444,8 @@ class ArsoOptionsFlow(OptionsFlow):
         self._aq_done = False
         self._utci_done = False
         self._avalanche_done = False
+        self._intervals_done = False
+        self._intervals: dict[str, int] = {}
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -470,11 +481,58 @@ class ArsoOptionsFlow(OptionsFlow):
             return await self.async_step_utci_stations()
         if self._modules.get(MODULE_AVALANCHE) and not self._avalanche_done:
             return await self.async_step_avalanche_regions()
+        if not self._intervals_done:
+            return await self.async_step_update_intervals()
         return self._save_options()
+
+    async def async_step_update_intervals(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Refresh interval per enabled module, in minutes (never below the minimum)."""
+        modules = [m for m in DEFAULT_UPDATE_MINUTES if self._modules.get(m)]
+        min_minutes = int(MIN_REFRESH_INTERVAL.total_seconds() // 60)
+
+        if user_input is not None:
+            self._intervals = {
+                m: max(int(user_input[m]), min_minutes)
+                for m in modules
+                if m in user_input
+            }
+            self._intervals_done = True
+            return await self._next_options_step()
+
+        current = self.config_entry.options.get(CONF_UPDATE_INTERVALS, {})
+        selector = NumberSelector(
+            NumberSelectorConfig(
+                min=min_minutes,
+                max=MAX_REFRESH_MINUTES,
+                step=5,
+                unit_of_measurement="min",
+                mode=NumberSelectorMode.BOX,
+            )
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    m,
+                    default=max(
+                        int(current.get(m, DEFAULT_UPDATE_MINUTES[m])), min_minutes
+                    ),
+                ): selector
+                for m in modules
+            }
+        )
+        return self.async_show_form(
+            step_id="update_intervals",
+            data_schema=schema,
+            description_placeholders={"min_minutes": str(min_minutes)},
+        )
 
     def _save_options(self) -> ConfigFlowResult:
         """Save collected options."""
         options: dict[str, Any] = {"modules": self._modules}
+        if self._intervals:
+            options[CONF_UPDATE_INTERVALS] = self._intervals
         if self._modules.get(MODULE_WEBCAMS):
             options[CONF_WEBCAM_LOCATIONS] = self._modules.pop(
                 "_webcam_locations",

@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import aiohttp_client, config_validation as cv
+import voluptuous as vol
 
-from .api_tracker import ApiTracker, TrackedClientSession
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.helpers import config_validation as cv
+
+from .api_tracker import async_get_tracked_session
 from .const import (
     DOMAIN,
     MODULE_AGROMETEO,
@@ -22,6 +26,7 @@ from .const import (
     MODULE_SKI,
     MODULE_TEXT_FORECAST,
     MODULE_WARNINGS,
+    MODULE_WEATHER,
     MODULE_WEBCAMS,
     ArsoConfigEntry,
     ArsoRuntimeData,
@@ -45,6 +50,56 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
+SERVICE_REFRESH = "refresh"
+ATTR_MODULES = "modules"
+
+# Module -> ArsoRuntimeData attribute holding its coordinator
+_MODULE_COORDINATORS: dict[str, str] = {
+    MODULE_WEATHER: "coordinator",
+    MODULE_WEBCAMS: "webcam_coordinator",
+    MODULE_WARNINGS: "warnings_coordinator",
+    MODULE_TEXT_FORECAST: "text_forecast_coordinator",
+    MODULE_BIO_WEATHER: "bio_weather_coordinator",
+    MODULE_MOUNTAIN: "mountain_coordinator",
+    MODULE_SKI: "ski_coordinator",
+    MODULE_AGROMETEO: "agrometeo_coordinator",
+    MODULE_AIR_QUALITY: "air_quality_coordinator",
+    MODULE_UTCI: "utci_coordinator",
+    MODULE_AVALANCHE: "avalanche_coordinator",
+}
+
+REFRESH_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_MODULES): vol.All(
+            cv.ensure_list, [vol.In(list(_MODULE_COORDINATORS))]
+        )
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the refresh service."""
+
+    async def _async_handle_refresh(call: ServiceCall) -> None:
+        """Refresh the given modules (default: all) of every loaded entry.
+
+        Each coordinator still enforces the 30-minute minimum between ARSO
+        requests, so calling this more often only logs a skip.
+        """
+        modules = call.data.get(ATTR_MODULES) or list(_MODULE_COORDINATORS)
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            if entry.state is not ConfigEntryState.LOADED:
+                continue
+            for module in modules:
+                coord = getattr(entry.runtime_data, _MODULE_COORDINATORS[module], None)
+                if coord is not None:
+                    await coord.async_request_refresh()
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_REFRESH, _async_handle_refresh, schema=REFRESH_SCHEMA
+    )
+    return True
+
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ArsoConfigEntry
@@ -59,10 +114,10 @@ async def async_setup_entry(
         dict(entry.options),
     )
 
-    # Wrap the shared session to track API request counts per domain
-    tracker = ApiTracker()
-    raw_session = aiohttp_client.async_get_clientsession(hass)
-    session = TrackedClientSession(raw_session, tracker)
+    # Integration-wide tracked session: counts requests per domain and applies
+    # back-off across all config entries, the config flow and image entities
+    session = async_get_tracked_session(hass)
+    tracker = session.tracker
 
     # Weather coordinator is always created
     coordinator = ArsoDataUpdateCoordinator(hass, entry, session=session)

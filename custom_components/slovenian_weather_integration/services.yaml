@@ -1,0 +1,25 @@
+refresh:
+  name: Refresh ARSO data
+  description: >-
+    Refresh the selected modules (default: all). A module refreshed less than
+    30 minutes ago is skipped - ARSO blocks clients that request too often.
+  fields:
+    modules:
+      name: Modules
+      description: Modules to refresh. Empty = all enabled modules.
+      required: false
+      selector:
+        select:
+          multiple: true
+          options:
+            - weather
+            - webcams
+            - warnings
+            - text_forecast
+            - bio_weather
+            - mountain
+            - ski_resorts
+            - agrometeo
+            - air_quality
+            - utci
+            - avalanche
