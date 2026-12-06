@@ -12,8 +12,8 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsF
 from homeassistant.const import CONF_LOCATION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .api_tracker import async_get_tracked_session
 from .arso_weather import ArsoWeather
 from .arso_weather.agrometeo_client import AGRO_STATIONS
 from .arso_weather.air_quality_client import AQ_STATIONS
@@ -146,7 +146,7 @@ class ArsoWeatherConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 1: Location selection."""
         errors: dict[str, str] = {}
 
-        session = async_get_clientsession(self.hass)
+        session = async_get_tracked_session(self.hass)
         client = ArsoWeather(location_name="Ljubljana", session=session)
 
         locations: list[str] = []

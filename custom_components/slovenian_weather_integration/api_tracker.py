@@ -252,6 +252,33 @@ class TrackedClientSession:
             self._session.get(url, **kwargs), url, self._tracker
         )
 
+    @property
+    def tracker(self) -> ApiTracker:
+        """Return the tracker counting this session's requests."""
+        return self._tracker
+
     def __getattr__(self, name):
         """Delegate everything else to the real session."""
         return getattr(self._session, name)
+
+
+_SESSION_KEY = "tracked_session"
+
+
+def async_get_tracked_session(hass) -> TrackedClientSession:
+    """Return the integration-wide tracked session.
+
+    One tracker is shared by every config entry, the config flow and the image
+    entities, so the API sensors show (and back-off applies to) all traffic
+    this integration sends to ARSO - which is what ARSO sees from the IP.
+    """
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+    from .const import DOMAIN
+
+    store = hass.data.setdefault(DOMAIN, {})
+    session = store.get(_SESSION_KEY)
+    if session is None:
+        session = TrackedClientSession(async_get_clientsession(hass), ApiTracker())
+        store[_SESSION_KEY] = session
+    return session

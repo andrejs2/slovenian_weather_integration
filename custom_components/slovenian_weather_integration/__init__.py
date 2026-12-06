@@ -6,9 +6,9 @@ import logging
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import aiohttp_client, config_validation as cv
+from homeassistant.helpers import config_validation as cv
 
-from .api_tracker import ApiTracker, TrackedClientSession
+from .api_tracker import async_get_tracked_session
 from .const import (
     DOMAIN,
     MODULE_AGROMETEO,
@@ -59,10 +59,10 @@ async def async_setup_entry(
         dict(entry.options),
     )
 
-    # Wrap the shared session to track API request counts per domain
-    tracker = ApiTracker()
-    raw_session = aiohttp_client.async_get_clientsession(hass)
-    session = TrackedClientSession(raw_session, tracker)
+    # Integration-wide tracked session: counts requests per domain and applies
+    # back-off across all config entries, the config flow and image entities
+    session = async_get_tracked_session(hass)
+    tracker = session.tracker
 
     # Weather coordinator is always created
     coordinator = ArsoDataUpdateCoordinator(hass, entry, session=session)

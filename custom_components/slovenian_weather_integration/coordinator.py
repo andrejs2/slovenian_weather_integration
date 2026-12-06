@@ -8,7 +8,6 @@ from datetime import timedelta
 
 from homeassistant.const import CONF_LOCATION
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import aiohttp_client
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -33,6 +32,7 @@ from .arso_weather.mountain_client import (
 from .arso_weather.ski_client import fetch_ski_data
 from .arso_weather.snow_client import fetch_snow_data, find_nearest_snow_station
 from .arso_weather.text_forecast_client import fetch_text_forecast
+from .api_tracker import async_get_tracked_session
 from .const import ArsoConfigEntry
 
 # Config option keys (must match config_flow)
@@ -90,7 +90,7 @@ class ArsoDataUpdateCoordinator(DataUpdateCoordinator[CoordinatorDataType]):
     ) -> None:
         location = entry.data[CONF_LOCATION]
         if session is None:
-            session = aiohttp_client.async_get_clientsession(hass)
+            session = async_get_tracked_session(hass)
         self.client = ArsoWeather(location_name=location, session=session)
 
         super().__init__(
@@ -143,7 +143,7 @@ class TextForecastCoordinator(DataUpdateCoordinator[dict]):
             update_interval=FORECAST_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         try:
@@ -172,7 +172,7 @@ class BioWeatherCoordinator(DataUpdateCoordinator[dict]):
             update_interval=FORECAST_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         try:
@@ -217,7 +217,7 @@ class MountainForecastCoordinator(DataUpdateCoordinator[dict]):
             update_interval=MOUNTAIN_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         try:
@@ -277,7 +277,7 @@ class SkiResortCoordinator(DataUpdateCoordinator[dict]):
             update_interval=SKI_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         try:
@@ -348,7 +348,7 @@ class WebcamCoordinator(DataUpdateCoordinator[dict]):
             update_interval=WEBCAM_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         locations: list[str] = self.config_entry.options.get(
@@ -393,7 +393,7 @@ class AgrometeoCoordinator(DataUpdateCoordinator[dict]):
             update_interval=AGRO_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         selected: list[str] = self.config_entry.options.get(
@@ -447,7 +447,7 @@ class AirQualityCoordinator(DataUpdateCoordinator[dict]):
             update_interval=AQ_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         selected: list[str] = self.config_entry.options.get(
@@ -506,7 +506,7 @@ class UtciCoordinator(DataUpdateCoordinator[dict]):
             update_interval=UTCI_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         selected: list[str] = self.config_entry.options.get(
@@ -542,7 +542,7 @@ class AvalancheCoordinator(DataUpdateCoordinator[dict]):
             update_interval=AVALANCHE_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
 
     async def _async_update_data(self) -> dict:
         selected: list[str] = self.config_entry.options.get(
@@ -606,7 +606,7 @@ class WarningsCoordinator(DataUpdateCoordinator[dict]):
             update_interval=WARNINGS_UPDATE_INTERVAL,
         )
         self.config_entry = entry
-        self._session = session or aiohttp_client.async_get_clientsession(hass)
+        self._session = session or async_get_tracked_session(hass)
         self._weather_coordinator = weather_coordinator
         self._region: str | None = None
 
