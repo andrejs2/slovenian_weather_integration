@@ -106,9 +106,149 @@ ARSO Weather v2.0.1 provides 12 modules:
    - **Avalanche regions** -- select alpine regions for avalanche danger bulletin (EAWS)
 6. Weather Warnings are automatically configured based on your location's coordinates (region auto-detection).
 
-You can reconfigure modules at any time via **Configure** on the integration entry. Multiple locations can be added as separate entries.
+You can reconfigure modules at any time via **Configure** on the integration entry. The last step of **Configure** sets the **refresh interval** of each module (see [Refresh Intervals and ARSO Request Limits](#refresh-intervals-and-arso-request-limits)). Multiple locations can be added as separate entries.
 
 **Important**: Global modules (Text Forecast, Bio-Weather, Mountain, Ski Resorts, Radar, Agrometeo, Air Quality, UTCI, Avalanche) provide national data. Only one config entry should enable each global module.
+
+---
+
+## Refresh Intervals and ARSO Request Limits
+
+> [!WARNING]
+> **ARSO blocks IP addresses that send too many requests.** A blocked IP gets no response from
+> `meteo.arso.gov.si` / `vreme.arso.gov.si` (browsers show HTTP 500), and the block is **only lifted
+> after you e-mail ARSO**. Everything on your network shares that IP. For this reason the integration
+> enforces a **minimum of 30 minutes between two requests of the same module**, and this limit
+> cannot be bypassed.
+
+### Default intervals
+
+| Module | Default | Minimum |
+|---|---|---|
+| Weather, Webcams, Warnings | 30 min | 30 min |
+| Air Quality | 45 min | 30 min |
+| Text Forecast, Bio-Weather, Mountain, Ski Resorts, Agrometeo, UTCI, Avalanche | 60 min | 30 min |
+| Radar / weather map images | fetched when displayed, cached 5 min | – |
+
+ARSO publishes observations every 30 minutes and most other products a few times a day, so shorter
+intervals would not give you fresher data anyway.
+
+### Changing the intervals
+
+**Settings** > **Devices & Services** > **ARSO Weather** > **Configure** - the last step lists every
+enabled module with its interval in minutes (30-1440). Values below 30 minutes are rejected.
+Longer intervals are welcome.
+
+### How the limit is enforced
+
+- **Scheduled updates** never run more often than the configured interval, which is never below 30 minutes.
+- **On-demand refreshes** (`homeassistant.update_entity`, the `slovenian_weather_integration.refresh`
+  action, automations, scripts) are **skipped** if that module's last request started less than
+  30 minutes ago. The skip is logged at `info` level. An automation that fires every minute therefore
+  still causes at most one request per module per 30 minutes.
+- **Back-off:** after a timeout, connection error or HTTP 429/5xx, requests to that ARSO server pause
+  for 5 minutes. The pause doubles on each further failure, up to 2 hours, and ends after the first
+  success. Active pauses are shown in the `backoff` attribute of the *API zahtevkov na uro* sensor.
+- All requests identify themselves with the User-Agent
+  `SlovenianWeatherIntegration (+https://github.com/andrejs2/slovenian_weather_integration)`.
+
+### Refreshing from automations instead of polling
+
+If you only need data at certain times, you can turn off automatic polling and refresh from your own
+automations:
+
+1. **Settings** > **Devices & Services** > **ARSO Weather** > ⋮ > **System options** > turn off
+   **Enable polling for changes**. This applies to all modules of that entry.
+2. Call the `slovenian_weather_integration.refresh` action from an automation. Without `modules` it
+   refreshes all enabled modules; with `modules` only the listed ones. The 30-minute minimum still applies.
+
+Available module names: `weather`, `webcams`, `warnings`, `text_forecast`, `bio_weather`, `mountain`,
+`ski_resorts`, `agrometeo`, `air_quality`, `utci`, `avalanche`.
+
+**Every hour, only during the day:**
+
+```yaml
+automation:
+  - alias: "ARSO - osvezi vsako uro podnevi"
+    triggers:
+      - trigger: time_pattern
+        minutes: 5
+    conditions:
+      - condition: time
+        after: "06:00:00"
+        before: "22:00:00"
+    actions:
+      - action: slovenian_weather_integration.refresh
+```
+
+**A few times a day (morning, noon, evening):**
+
+```yaml
+automation:
+  - alias: "ARSO - osvezi 3x na dan"
+    triggers:
+      - trigger: time
+        at: ["06:30:00", "12:00:00", "18:00:00"]
+    actions:
+      - action: slovenian_weather_integration.refresh
+```
+
+**Only when someone is home:**
+
+```yaml
+automation:
+  - alias: "ARSO - osvezi, ko je kdo doma"
+    triggers:
+      - trigger: time_pattern
+        minutes: 10
+    conditions:
+      - condition: numeric_state
+        entity_id: zone.home   # number of people at home
+        above: 0
+    actions:
+      - action: slovenian_weather_integration.refresh
+```
+
+**Warnings every 30 minutes, everything else twice a day:**
+
+```yaml
+automation:
+  - alias: "ARSO - opozorila na 30 min"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/30"
+    actions:
+      - action: slovenian_weather_integration.refresh
+        data:
+          modules: [warnings]
+
+  - alias: "ARSO - ostalo 2x na dan"
+    triggers:
+      - trigger: time
+        at: ["07:00:00", "17:00:00"]
+    actions:
+      - action: slovenian_weather_integration.refresh
+```
+
+**Manual refresh from a dashboard button** (skipped if the last refresh was less than 30 minutes ago):
+
+```yaml
+type: button
+name: Osvezi ARSO
+icon: mdi:refresh
+tap_action:
+  action: perform-action
+  perform_action: slovenian_weather_integration.refresh
+```
+
+### What the API sensors count
+
+The *API zahtevkov na uro* and *API napak na uro* sensors count **all requests this integration
+sends**: every config entry, the config flow, and radar/webcam image downloads, using one shared
+counter. With several entries, all of them show the same totals. Requests made **outside** the
+integration are not counted, for example a media player playing the `audio_url` MP3, generic
+cameras or picture cards pointing at ARSO URLs, or browsers on your network. ARSO counts those
+against the same IP too.
 
 ---
 
@@ -197,13 +337,13 @@ Always enabled. Provides a `weather` entity and up to 44 sensor entities per loc
 | API zahtevkov na uro | `api_requests_per_hour` | Rolling hourly HTTP request count with per-domain breakdown |
 | API napak na uro | `api_errors_per_hour` | Rolling hourly error count with per-domain breakdown |
 
-These diagnostic sensors (entity category: `diagnostic`) provide transparency into the integration's API traffic. Attributes include `total_requests`, `total_errors`, `per_domain` breakdown, and `uptime_hours`. Useful for monitoring rate limiting risk and debugging connectivity issues.
+These diagnostic sensors (entity category: `diagnostic`) provide transparency into the integration's API traffic. They count all requests of the integration (all entries, config flow, images), see [What the API sensors count](#what-the-api-sensors-count). Attributes include `total_requests`, `total_errors`, `per_domain` breakdown, `uptime_hours` and active `backoff` pauses. Useful for monitoring rate limiting risk and debugging connectivity issues.
 
 Observation sensors only appear when the station provides data for the field. Primary stations provide all ~39 observation sensors; secondary stations provide ~9. Forecast-based sensors appear when the forecast contains data (snow may be absent in summer).
 
 ### 2. Webcams
 
-Provides `image` entities with live webcam snapshots from 51 ARSO weather stations. Each location may have up to 8 directional cameras (N, NE, E, SE, S, SW, W, NW). Uses the dedicated ARSO webcam JSON API for always-fresh image URLs. Updated every 15 minutes.
+Provides `image` entities with live webcam snapshots from 51 ARSO weather stations. Each location may have up to 8 directional cameras (N, NE, E, SE, S, SW, W, NW). Uses the dedicated ARSO webcam JSON API for always-fresh image URLs. Updated every 30 minutes by default (configurable, minimum 30). Images are cached for 5 minutes.
 
 ### 3. Text Forecast (Besedilna napoved)
 
@@ -261,7 +401,7 @@ Per-resort sensor entities showing:
 
 ### 7. Radar
 
-4 image entities (no coordinator, static URLs):
+4 image entities (no coordinator, static URLs). Images are downloaded when displayed and cached for 5 minutes:
 
 | Entity | Description |
 |--------|-------------|
@@ -356,7 +496,7 @@ Bilje, Bovec, Celje, Crnomelj, Kocevje, Kranj, Ljubljana, Maribor, Murska Sobota
 
 ### 11. Weather Warnings (Vremenska opozorila)
 
-Per-location warning module. The region is auto-detected from station coordinates across 5 ARSO warning regions. Updated every 15 minutes.
+Per-location warning module. The region is auto-detected from station coordinates across 5 ARSO warning regions. Updated every 30 minutes by default (configurable, minimum 30).
 
 **Entities per location:**
 - 1 **overview sensor** -- state summarizes the *currently valid* warnings (level >= 2), attributes include region, full warning details and the `napovedana_opozorila` attribute with upcoming warning periods (type, level, validity from/to)
@@ -387,7 +527,7 @@ Per-location warning module. The region is auto-detected from station coordinate
 | 3 | Oranzna (Orange) | Velika ogrozenost | Severe |
 | 4 | Rdeca (Red) | Zelo velika ogrozenost | Extreme |
 
-Warnings are read from ARSO's combined CAP XML file, which contains all validity periods ~5 days ahead. The sensors show the level of the period valid *right now* (time-filtered by onset/expiry), so level transitions during the day take effect within one 15-minute update cycle. Future periods with level >= 2 are exposed separately in the `napovedana_opozorila` attribute.
+Warnings are read from ARSO's combined CAP XML file, which contains all validity periods ~5 days ahead. The sensors show the level of the period valid *right now* (time-filtered by onset/expiry), so level transitions during the day take effect within one update cycle (30 minutes by default). Future periods with level >= 2 are exposed separately in the `napovedana_opozorila` attribute.
 
 **Warning regions (5):**
 
@@ -690,7 +830,7 @@ automation:
 
 ### Play ARSO Audio Forecast
 
-The text forecast sensors include an `audio_url` attribute with a direct link to the ARSO prognostik voice recording (MP3). This works with most media players in HA -- Google Home, Sonos, etc. (Alexa does not support external MP3 URLs).
+The text forecast sensors include an `audio_url` attribute with a direct link to the ARSO prognostik voice recording (MP3). The media player downloads it directly from ARSO, so these downloads are not counted by the API sensors. Play it on demand or a few times a day, not in a loop. This works with most media players in HA -- Google Home, Sonos, etc. (Alexa does not support external MP3 URLs).
 
 **Morning automation:**
 
@@ -806,12 +946,11 @@ All data is sourced from the Slovenian Environmental Agency (ARSO) and the Europ
 | `static.lawinen-warnung.eu` | EAWS avalanche bulletins (SI, AT-06 Styria) |
 | `static.avalanche.report` | EAWS avalanche bulletins (AT-02 Carinthia) |
 
-Data update intervals:
-- Weather and Webcams: every 15 minutes
-- Warnings: every 15 minutes
+Data update intervals (defaults, configurable, never below 30 minutes - see [Refresh Intervals and ARSO Request Limits](#refresh-intervals-and-arso-request-limits)):
+- Weather, Webcams and Warnings: every 30 minutes
 - Air Quality: every 45 minutes
-- Avalanche: every 60 minutes
 - All other modules: every 60 minutes
+- Radar and weather map images: when displayed, cached for 5 minutes
 
 ---
 
