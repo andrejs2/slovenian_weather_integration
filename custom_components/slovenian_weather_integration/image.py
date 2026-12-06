@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from datetime import datetime, timedelta
 
 from homeassistant.components.image import ImageEntity
 from homeassistant.core import HomeAssistant
@@ -15,6 +16,8 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
 )
 import homeassistant.util.dt as dt_util
+
+from .api_tracker import TrackedClientSession
 
 from .const import (
     DOMAIN,
@@ -29,6 +32,42 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Every dashboard view / app refresh calls async_image(); serve a cached copy
+# so ARSO sees at most one download per image per interval.
+# (Radar and webcams update every 5-15 min on ARSO's side.)
+IMAGE_CACHE_TTL = timedelta(minutes=5)
+
+
+def _tracked_session(hass: HomeAssistant, entry: ArsoConfigEntry):
+    """Return the shared session wrapped with request tracking and back-off."""
+    tracker = getattr(entry.runtime_data, "api_tracker", None)
+    session = async_get_clientsession(hass)
+    return TrackedClientSession(session, tracker) if tracker else session
+
+
+class _ImageCache:
+    """Cache the last downloaded image bytes for IMAGE_CACHE_TTL."""
+
+    __slots__ = ("url", "data", "fetched_at")
+
+    def __init__(self) -> None:
+        self.url: str | None = None
+        self.data: bytes | None = None
+        self.fetched_at: datetime | None = None
+
+    def get(self, url: str) -> bytes | None:
+        if (
+            self.data is not None
+            and self.url == url
+            and self.fetched_at is not None
+            and dt_util.utcnow() - self.fetched_at < IMAGE_CACHE_TTL
+        ):
+            return self.data
+        return None
+
+    def put(self, url: str, data: bytes) -> None:
+        self.url, self.data, self.fetched_at = url, data, dt_util.utcnow()
 
 # Compass directions with display names
 WEBCAM_DIRECTIONS: dict[str, str] = {
@@ -173,6 +212,8 @@ class ArsoWebcamImage(
             f"{DOMAIN}_{entry.entry_id}_cam_{location_name}_{direction}"
         )
         self._attr_device_info = device_info
+        self._entry = entry
+        self._cache = _ImageCache()
 
     def _get_image_url(self) -> str | None:
         """Get the latest webcam image URL from coordinator data."""
@@ -189,11 +230,15 @@ class ArsoWebcamImage(
         url = self._get_image_url()
         if not url:
             return None
-        session = async_get_clientsession(self.hass)
+        if (cached := self._cache.get(url)) is not None:
+            return cached
+        session = _tracked_session(self.hass, self._entry)
         try:
             async with session.get(url) as resp:
                 if resp.status == 200:
-                    return await resp.read()
+                    data = await resp.read()
+                    self._cache.put(url, data)
+                    return data
                 _LOGGER.warning("Webcam HTTP %s for %s", resp.status, url)
         except Exception:
             _LOGGER.debug(
@@ -211,7 +256,8 @@ class ArsoRadarImage(ImageEntity):
     """ARSO radar image (current or animation).
 
     Radar images are public static URLs that don't need a coordinator —
-    they are fetched directly each time HA requests the image.
+    they are fetched on demand when HA requests the image, at most once
+    per IMAGE_CACHE_TTL.
     """
 
     _attr_has_entity_name = True
@@ -234,14 +280,19 @@ class ArsoRadarImage(ImageEntity):
         self._attr_content_type = content_type
         self._attr_unique_id = f"{DOMAIN}_{entry.entry_id}_{unique_suffix}"
         self._attr_device_info = device_info
+        self._entry = entry
+        self._cache = _ImageCache()
 
     async def async_image(self) -> bytes | None:
-        """Fetch the radar image bytes from ARSO."""
-        session = async_get_clientsession(self.hass)
+        """Fetch the radar image bytes from ARSO (cached)."""
+        if (cached := self._cache.get(self._url)) is not None:
+            return cached
+        session = _tracked_session(self.hass, self._entry)
         try:
             async with session.get(self._url) as resp:
                 if resp.status == 200:
                     data = await resp.read()
+                    self._cache.put(self._url, data)
                     self._attr_image_last_updated = dt_util.utcnow()
                     return data
                 _LOGGER.warning("Radar HTTP %s for %s", resp.status, self._url)

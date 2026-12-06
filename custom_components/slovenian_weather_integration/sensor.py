@@ -2266,6 +2266,7 @@ class ArsoApiDiagnosticSensor(
                 "per_domain": tracker.hourly_by_domain,
                 "total_per_domain": tracker.requests_by_domain,
                 "uptime_hours": tracker.uptime_hours,
+                "backoff": tracker.backoff_by_domain,
             }
         return {
             "total_errors": tracker.total_errors,

@@ -74,7 +74,7 @@ UTCI_UPDATE_INTERVAL = timedelta(minutes=60)  # daily CSV, hourly resolution
 AVALANCHE_UPDATE_INTERVAL = timedelta(minutes=60)  # daily bulletin
 
 # --- Warnings coordinator ---
-WARNINGS_UPDATE_INTERVAL = timedelta(minutes=5)  # fast updates for alerts
+WARNINGS_UPDATE_INTERVAL = timedelta(minutes=15)  # CAP feed changes rarely; 5 min contributed to ARSO IP bans
 
 CoordinatorDataType = dict[str, list]
 
